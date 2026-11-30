@@ -1,0 +1,746 @@
+---
+title: "Empirical Methods - Problem Set 3 - Replication of Colantone and Stanig (2018), Global Competition and Brexit"
+author: |
+  | Silvan Kälin (20613907)
+  | Gabriel Prautsch (20709010)
+  | Hugo Miguel Espositos Ferraez (21714753)
+  | Sophie Kosima Meierhofer (22617344)
+date: "30-11-2026"
+classoption: titlepage
+geometry: margin=2.2cm
+output:
+  pdf_document:
+    latex_engine: pdflatex
+    number_sections: true
+header-includes:
+  - \usepackage[T1]{fontenc}
+  - \usepackage[scaled=0.92]{helvet}
+  - \usepackage{float}
+  - \usepackage{placeins}
+  - \usepackage{booktabs}
+  - \usepackage{titling}
+  - \pretitle{\begin{center}\LARGE\bfseries}
+  - \posttitle{\par\end{center}\vskip 2em}
+  - \usepackage{enumitem}
+  - \setlist{nosep, topsep=2pt}
+  - \usepackage{titlesec}
+  - \titlespacing*{\section}{0pt}{10pt plus 2pt}{4pt}
+  - \titlespacing*{\subsection}{0pt}{8pt plus 2pt}{3pt}
+  - \AtBeginDocument{\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}}
+  - \AtBeginDocument{\predisplaypenalty=0 \widowpenalty=150 \clubpenalty=150}
+  - \AtBeginDocument{\setlength{\parskip}{4pt plus 1pt minus 1pt}}
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+---
+
+<!--
+HOW TO KNIT THIS FILE (for all group members)
+1. Put this .Rmd file in ONE folder together with the data from the replication package:
+     Replication_DB_Regional.dta
+     Replication_DB_Individual_Wave8.dta
+     figure5_map.png   (map for Figure 5)
+   (file names must be exactly as above; no other path needs to be changed)
+2. Open the .Rmd in RStudio and click "Knit" (Ctrl+Shift+K).
+   Missing R packages are installed automatically on the first run.
+3. If knitting fails with a LaTeX error, run once in the console:
+     install.packages("tinytex"); tinytex::install_tinytex()
+4. The first knit takes 1-2 minutes (IV probit). Afterwards a folder
+   "replication_cache" appears; it makes later knits faster. You can delete it
+   at any time (e.g. if results look stale) -- it is rebuilt automatically.
+5. Write your text only in the sections marked "TO BE WRITTEN".
+-->
+
+```{r setup, include=FALSE}
+# All code is hidden in the main text and printed in full in the appendix
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", fig.pos = "!htb")
+```
+
+```{r packages}
+# Install missing packages automatically (only on the first run)
+pkgs <- c("haven", "sandwich", "lmtest", "lme4", "AER", "numDeriv", "ggplot2", "patchwork")
+missing <- setdiff(pkgs, rownames(installed.packages()))
+if (length(missing) > 0) install.packages(missing, repos = "https://cloud.r-project.org")
+
+library(haven)      # read Stata .dta files
+library(sandwich)   # clustered standard errors
+library(lmtest)     # coeftest()
+library(lme4)       # hierarchical (mixed) models
+library(AER)        # ivreg() for 2SLS
+library(numDeriv)   # numerical derivatives for the IV probit
+library(ggplot2)    # figures
+library(patchwork)  # combine figure panels
+```
+
+```{r table-function}
+# ------------------------------------------------------------
+# Helper: LaTeX table in the style of the APSR tables in the paper
+# (framed box, sans-serif font, coefficients with superscript stars,
+#  standard errors in brackets below, footer rows, model row, notes)
+# cts: list of coefficient matrices with columns Estimate, SE, p
+# ------------------------------------------------------------
+num  <- function(x, d = 3) gsub("-", "$-$", formatC(x, format = "f", digits = d))
+star <- function(p) ifelse(p < .01, "$^{***}$", ifelse(p < .05, "$^{**}$", ifelse(p < .1, "$^{*}$", "")))
+
+apsr_table <- function(number, title, colheads, cts, vars, footer, model, notes,
+                       size = "\\small", width = 0.97) {
+  k   <- length(cts)
+  row <- function(...) paste(paste(c(...), collapse = " & "), "\\\\")
+  out <- c("\\begin{table}[!htb]", "\\centering",
+           paste0("\\fbox{\\begin{minipage}{", width, "\\linewidth}"), "\\sffamily", size,
+           "\\vspace{3pt}",
+           paste0("{\\large\\textbf{TABLE ", number, ".\\quad ", title, "}}\\par\\vspace{2pt}"),
+           "\\setlength{\\tabcolsep}{2pt}\\renewcommand{\\arraystretch}{0.88}",
+           paste0("\\begin{tabular*}{\\linewidth}{@{}l@{\\extracolsep{\\fill}}*{", k, "}{c}@{}}"),
+           "\\toprule[0.4pt]",
+           row("", paste0("(", 1:k, ")")))
+  # column headings (one or more lines); the last line carries "VARIABLES"
+  for (i in seq_len(nrow(colheads)))
+    out <- c(out, row(if (i == nrow(colheads)) "VARIABLES" else "", colheads[i, ]))
+  out <- c(out, "\\midrule[0.4pt]")
+  # coefficient rows: estimate + stars, then [SE]
+  for (v in names(vars)) {
+    b  <- sapply(cts, function(ct) if (v %in% rownames(ct)) paste0(num(ct[v, 1]), star(ct[v, 3])) else "")
+    se <- sapply(cts, function(ct) if (v %in% rownames(ct)) paste0("[", num(ct[v, 2]), "]") else "")
+    out <- c(out, row(vars[[v]], b), row("", se))
+  }
+  # footer rows (fixed effects, observations, ...), model row, notes
+  for (i in seq_len(nrow(footer))) out <- c(out, row(footer[i, ]))
+  out <- c(out, "\\midrule[0.4pt]", row("Model", model), "\\midrule[0.4pt]", "\\end{tabular*}",
+           "\\vspace{4pt}", paste0("{\\footnotesize ", notes, "\\\\",
+           "$^{***}$p $<$ 0.01, $^{**}$p $<$ 0.05, $^{*}$p $<$ 0.1}"),
+           "\\vspace{2pt}", "\\end{minipage}}", "\\end{table}")
+  cat(out, sep = "\n")
+}
+
+# Coefficient matrices (Estimate, SE, p) following Stata's conventions
+ct_ols  <- function(m, cl, df) coeftest(m, vcov = vcovCL(m, cluster = cl), df = df)[, c(1, 2, 4)]
+ct_iv   <- function(m, cl) coeftest(m, vcov = vcovCL(m, cluster = cl, type = "HC0", cadjust = FALSE),
+                                    df = Inf)[, c(1, 2, 4)]
+ct_lmer <- function(m) { ct <- summary(m)$coefficients
+                         cbind(ct[, 1:2], p = 2 * pnorm(-abs(ct[, "t value"]))) }
+ct_ml   <- function(m, cl) coeftest(m, vcov = vcovCL(m, cluster = cl, type = "HC0", cadjust = TRUE),
+                                    df = Inf)[, c(1, 2, 4)]
+kp_F    <- function(fs, cl) unname(coeftest(fs, vcov = vcovCL(fs, cluster = cl))["instrument_for_shock", "t value"]^2)
+```
+
+```{r regional-data}
+# ============================================================
+# Regional data (167 NUTS-3 regions)
+# ============================================================
+d <- as.data.frame(read_dta("Replication_DB_Regional.dta"))
+d$nuts1f <- as_factor(d$nuts1)        # NUTS-1 fixed effects (UKC = reference)
+G <- length(unique(d$nuts2))          # 39 NUTS-2 clusters
+```
+
+```{r table1-models}
+# ============================================================
+# Table 1: Regional-level results
+# OLS:          reg leave_share import_shock i.nuts1, cluster(nuts2)
+#               -> Stata's CR1 correction, t-test with G-1 df
+# Hierarchical: xtmixed leave_share import_shock i.nuts1 || nuts2:
+#               -> maximum likelihood (REML = FALSE), z-tests
+# IV:           ivreg2 leave_share (import_shock = instrument_for_shock) i.nuts1, cluster(nuts2)
+#               -> no finite-sample correction, z-tests
+# ============================================================
+m1 <- lm(leave_share ~ import_shock + nuts1f, data = d)
+m2 <- lmer(leave_share ~ import_shock + nuts1f + (1 | nuts2), data = d, REML = FALSE)
+m3 <- ivreg(leave_share ~ import_shock + nuts1f | instrument_for_shock + nuts1f, data = d)
+m4 <- lm(leave_share ~ import_shock + immigrant_share + immigrant_arrivals + nuts1f, data = d)
+m5 <- lmer(leave_share ~ import_shock + immigrant_share + immigrant_arrivals + nuts1f + (1 | nuts2),
+           data = d, REML = FALSE)
+m6 <- ivreg(leave_share ~ import_shock + immigrant_share + immigrant_arrivals + nuts1f |
+              instrument_for_shock + immigrant_share + immigrant_arrivals + nuts1f, data = d)
+
+# First stages for the Kleibergen-Paap F (one instrument: F = t^2)
+fs3 <- lm(import_shock ~ instrument_for_shock + nuts1f, data = d)
+fs6 <- lm(import_shock ~ instrument_for_shock + immigrant_share + immigrant_arrivals + nuts1f, data = d)
+```
+
+```{r individual-data}
+# ============================================================
+# Individual data (BES Wave 8)
+# Note: the authors' do-file writes 'immigrant_arrival'; the variable is 'immigrant_arrivals'
+# ============================================================
+w <- as.data.frame(read_dta("Replication_DB_Individual_Wave8.dta"))
+need <- c("leave", "import_shock", "instrument_for_shock", "immigrant_share",
+          "immigrant_arrivals", "age", "gender", "education", "nuts1code", "nuts3", "wt_full_W8")
+w <- w[complete.cases(w[, need]), ]    # 16,331 respondents with a stated vote intention
+w$nuts1f <- factor(w$nuts1code)        # NUTS-1 fixed effects
+w$edf    <- factor(w$education)        # education dummies ED1-ED5 (0 = no qualification)
+```
+
+```{r table3-probit}
+# ============================================================
+# Table 3, columns 1 and 4: probit, survey weights, SE clustered by NUTS-3
+# Stata: probit leave import_shock ... [pweight=wt_full_W8], cluster(nuts3)
+# quasibinomial = same coefficients as a weighted probit, without warnings
+# ============================================================
+t3_1 <- glm(leave ~ import_shock + age + gender + nuts1f + edf,
+            family = quasibinomial(link = "probit"), data = w, weights = wt_full_W8)
+t3_4 <- glm(leave ~ import_shock + immigrant_share + immigrant_arrivals + age + gender + nuts1f + edf,
+            family = quasibinomial(link = "probit"), data = w, weights = wt_full_W8)
+```
+
+```{r table3-hierarchical, cache=TRUE}
+# ============================================================
+# Table 3, columns 2 and 5: linear hierarchical model, NUTS-3 random intercepts, survey weights
+# Stata: xtmixed leave import_shock ... [pweight=wt_full_W8] || nuts3:
+# With pweights Stata reports cluster-robust SEs at NUTS-3 -> computed by hand
+# ============================================================
+robust_lmm <- function(m, data) {
+  X  <- getME(m, "X")                              # fixed-effects design matrix
+  e  <- data$leave - X %*% fixef(m)                # residuals w.r.t. fixed part
+  wt <- data$wt_full_W8
+  s2 <- sigma(m)^2                                 # individual error variance
+  t2 <- as.numeric(VarCorr(m)$nuts3)               # variance of NUTS-3 random intercepts
+  A <- 0; B <- 0
+  for (g in split(seq_len(nrow(data)), data$nuts3)) {        # loop over the 167 regions
+    Vi <- solve(diag(s2 / wt[g], length(g)) + t2)            # inverse error covariance in region g
+    Xg <- X[g, , drop = FALSE]
+    A  <- A + t(Xg) %*% Vi %*% Xg                            # "bread"
+    u  <- t(Xg) %*% Vi %*% e[g]
+    B  <- B + u %*% t(u)                                     # "meat"
+  }
+  G  <- length(unique(data$nuts3))
+  Ai <- solve(A)
+  V  <- Ai %*% B %*% Ai * G / (G - 1)
+  ct <- cbind(Estimate = fixef(m), SE = sqrt(diag(V)))
+  cbind(ct, p = 2 * pnorm(-abs(ct[, 1] / ct[, 2])))          # z-tests
+}
+
+t3_2 <- lmer(leave ~ import_shock + age + gender + nuts1f + edf + (1 | nuts3),
+             data = w, weights = wt_full_W8, REML = FALSE)
+t3_5 <- lmer(leave ~ import_shock + immigrant_share + immigrant_arrivals + age + gender +
+               nuts1f + edf + (1 | nuts3), data = w, weights = wt_full_W8, REML = FALSE)
+ct3_2 <- robust_lmm(t3_2, w)
+ct3_5 <- robust_lmm(t3_5, w)
+```
+
+```{r table3-ivprobit, cache=TRUE}
+# ============================================================
+# Table 3, columns 3 and 6: IV probit by maximum likelihood (as Stata's ivprobit)
+# Model: y* = X b + g * shock + u ;  shock = Z p + v ;  (u, v) bivariate normal, Var(u) = 1
+# ============================================================
+ivprobit_ml <- function(y, s, X, Z, wt, cl) {
+  kX <- ncol(X); kZ <- ncol(Z)
+  ll_i <- function(th) {                           # log-likelihood of each respondent
+    b   <- th[1:kX]                                # second-stage coefficients (controls)
+    g   <- th[kX + 1]                              # coefficient on the import shock
+    p   <- th[(kX + 2):(kX + 1 + kZ)]              # first-stage coefficients
+    sig <- exp(th[kX + kZ + 2])                    # SD of first-stage error (> 0)
+    rho <- tanh(th[kX + kZ + 3])                   # corr(u, v), between -1 and 1
+    v <- s - Z %*% p                                          # first-stage residual
+    m <- (X %*% b + g * s + rho / sig * v) / sqrt(1 - rho^2)  # probit index given v
+    as.vector(y * pnorm(m, log.p = TRUE) + (1 - y) * pnorm(-m, log.p = TRUE) +
+              dnorm(v, 0, sig, log = TRUE))
+  }
+  # starting values: two-step control-function estimates
+  fs  <- lm.wfit(Z, s, wt)
+  st  <- suppressWarnings(glm.fit(cbind(X, s, fs$residuals), y, weights = wt,
+                                  family = binomial(link = "probit"))$coef)
+  th0 <- c(st[1:(kX + 1)], fs$coefficients, log(sqrt(weighted.mean(fs$residuals^2, wt))), 0)
+  # maximise the weighted log-likelihood
+  opt <- optim(th0, function(th) -sum(wt * ll_i(th)), method = "BFGS",
+               control = list(maxit = 2000, reltol = 1e-14))
+  stopifnot(opt$convergence == 0)
+  # cluster-robust sandwich: bread = inverse Hessian, meat = cluster sums of weighted scores
+  H  <- hessian(function(th) sum(wt * ll_i(th)), opt$par)
+  S  <- rowsum(jacobian(ll_i, opt$par) * wt, cl)
+  G  <- nrow(S)
+  Hi <- solve(-H)
+  V  <- Hi %*% (crossprod(S) * G / (G - 1)) %*% Hi
+  ct <- cbind(Estimate = opt$par, SE = sqrt(diag(V)))[1:(kX + 1), ]
+  rownames(ct) <- c(colnames(X), "import_shock")
+  cbind(ct, p = 2 * pnorm(-abs(ct[, 1] / ct[, 2])))          # z-tests
+}
+
+X3 <- model.matrix(~ age + gender + nuts1f + edf, data = w)
+X6 <- model.matrix(~ immigrant_share + immigrant_arrivals + age + gender + nuts1f + edf, data = w)
+ct3_3 <- ivprobit_ml(w$leave, w$import_shock, X3, cbind(X3, instrument_for_shock = w$instrument_for_shock),
+                     w$wt_full_W8, w$nuts3)
+ct3_6 <- ivprobit_ml(w$leave, w$import_shock, X6, cbind(X6, instrument_for_shock = w$instrument_for_shock),
+                     w$wt_full_W8, w$nuts3)
+
+# Kleibergen-Paap F of the weighted first stages
+fs3_ind <- lm(import_shock ~ instrument_for_shock + age + gender + nuts1f + edf,
+              data = w, weights = wt_full_W8)
+fs6_ind <- lm(import_shock ~ instrument_for_shock + immigrant_share + immigrant_arrivals + age + gender +
+                nuts1f + edf, data = w, weights = wt_full_W8)
+```
+
+```{r table5-models}
+# ============================================================
+# Table 5: Determinants of attitudes towards immigration
+# Linear hierarchical models, NUTS-3 random intercepts, NUTS-1 FE, as Table 3 col. 5 --
+# but NO survey weights and model-based SEs, and the full sample (not filtered on 'leave')
+# Higher values = more positive view, except immig_change (= stronger perceived increase)
+# ============================================================
+w8 <- as.data.frame(read_dta("Replication_DB_Individual_Wave8.dta"))
+w8$nuts1f <- factor(w8$nuts1code)
+w8$edf    <- factor(w8$education)
+
+outcomes <- c("immig_econ", "immig_cultural", "immig_change", "immig_policy")
+t5 <- lapply(outcomes, function(y)
+  lmer(as.formula(paste(y, "~ import_shock + immigrant_share + immigrant_arrivals +",
+                        "age + gender + nuts1f + edf + (1 | nuts3)")),
+       data = w8, REML = FALSE))
+```
+
+# Introduction
+
+**(a) What is the main problem identified by the authors?** The authors identified a gap in the literature regarding the Brexit event. Earlier studies (Becker, Fetzer & Novy 2016; Bell & Machin 2016; Darvas 2016; Langella & Manning 2016) found that Leave support was higher in regions with poor economic performance: low employment, weak real-wage growth, falling manufacturing, and more inequality and poverty. That evidence is **only correlational**. Local economic decline is endogenous, because it can be driven by the same unobserved factors that shape Euroscepticism, such as demographics, education, political culture or local policy. So it was still unknown what *causes* regions to diverge, and whether that divergence causes Leave voting.
+
+**(b) What is the main research question?** The authors do not explicitly mention their research questions, but the intent is quite clear. As per our understanding their research question would be the following:
+
+Did exposure to economic globalization, measured by the Chinese import shock, causally increase support for Leave in the 2016 referendum? Two follow-up questions are:
+
+-   What role does immigration play compared with the trade shock?
+
+-   Do voters react to their own economic situation (pocketbook) or to their region's situation (sociotropic)?
+
+**(c) Very briefly, what method do they use?**
+
+-   **Import Shock:** the authors follow Autor, Dorn and Hanson (2013). For each of 167 NUTS-3 regions, they take the change in UK imports from China per worker in each manufacturing industry (1990--2007). These changes are weighted by the industry's share of the region's workers in 1989.
+
+-   **Regional-level analysis:** they regress the Leave Share on the Import Shock, controlling for Immigrant Share and Immigrant Arrivals. NUTS-1 fixed effects mean the comparison is only between NUTS-3 regions within the same macroregion.
+
+-   **IV approach:** as a robustness check against endogeneity, the import shock is instrumented with imports from China to the United States.
+
+-   **Individual-level analysis:** they use British Election Study Wave 8 (16,331 respondents), with probit, IV probit and hierarchical linear probability models.
+
+**(d) What do they find?**
+
+-   **Main finding:** support for the Leave option was systematically higher in regions hit harder by economic globalization, measured by the Chinese import shock.
+
+-   **Regional-level result:** a one-standard-deviation stronger import shock means almost 2 percentage points more support for Leave. The coefficient of about 12 is stable in the linear, hierarchical and IV models. The authors argue that the IV estimate being close to OLS points to the absence of a clear endogeneity bias.
+
+-   **Size:** if all regions had received the shock of a region at the first quartile, the Leave share would have been around 48.5%, reversing the referendum outcome.
+
+-   **Immigration:** neither the stock nor the inflow of immigrants is associated with higher support for Leave. A positive association only appears for immigrants from EU accession countries.
+
+-   **Individual-level result:** individuals in regions more affected by the import shock are more likely to vote Leave. The effect is not restricted to a specific category of voters, except retired people, who are essentially sheltered. Voters respond in a sociotropic way rather than a pocketbook one.
+
+-   **Mechanisms:** blind retrospection, neo-nationalism and anti-immigration sentiments.
+
+**(e) Also introduce your replication result and extension.** We replicate Tables 1, 3 and 5 of the paper exactly. We argue that the import shock also captures how industrial a region was in 1989, which neither the controls nor the instrument address. When we control for this with five proxies, the coefficient falls from 12.3 to 6.1 and is no longer significant, so we read the estimate of 12 as an upper bound. In our extension, we use NUTS-2 instead of NUTS-1 fixed effects and cluster at the NUTS-1 level, both at the regional and the individual level. The coefficient stays at about 12 (0.25 to 0.27 in the probit), so the result is robust to the geographical specification.
+
+# Methodology
+
+**(f) Which econometric method do the authors use to identify their main result?** The main specification is OLS with NUTS-1 fixed effects and standard errors clustered by NUTS-2 area (Table 1, columns 1 and 4). As a robustness check, the authors also use an IV approach (Table 1, columns 3 and 6), in which the Import Shock is instrumented with imports from China to the United States.
+
+$$\text{Leave Share}_i = \alpha_{j(i)} + \beta_1 \text{Import Shock}_i + \beta_2 \text{Immigrant Share}_i + \beta_3 \text{Immigrant Arrivals}_i + \varepsilon_i \tag{1}$$
+
+-   Why IV: the import shock may be endogenous because of reverse causality through trade policy. The authors argue that the instrument captures exogenous changes in supply conditions in China rather than domestic factors in the United Kingdom.
+
+-   Why NUTS-1 fixed effects: they account for confounders that affect all NUTS-3 areas within a macroregion in the same way.
+
+At the individual level, the authors use survey data from Wave 8 of the British Election Study (16,331 respondents with a stated vote intention) and estimate
+
+$$P(\text{Leave}_\ell = 1) = F(\alpha_{j(\ell)} + \beta_1 \text{Import Shock}_{i(\ell)} + \beta_2 \text{Immigrant Share}_{i(\ell)} + \beta_3 \text{Immigrant Arrivals}_{i(\ell)} + L_\ell'\gamma) \tag{2}$$
+
+where $\ell$ is the respondent, $i(\ell)$ their NUTS-3 region and $L_\ell$ a vector of individual controls (age, gender, education). The model is estimated as a probit, an IV probit and a hierarchical linear probability model. Standard errors are clustered by NUTS-3 region, since respondents in the same region share the same import shock.
+
+**(g) What assumptions does it rely on?**
+
+$$\text{Instrument for Shock}_i = \sum_k \frac{L_{ik}^{\,presample}}{L_i^{\,presample}} \cdot \frac{\Delta \text{IMPChinaUSA}_{kt}}{L_k^{\,presample}}$$
+
+-   **Relevance:** Cov(Instrument, ImportShock) $\neq$ 0. Imports from China to the United States predict imports from China to the United Kingdom. The first stage gives t = 25.7 and F = 662.7, so the instrument is strong.
+
+-   **Exogeneity:** Cov(Instrument, $\varepsilon$) = 0. As noted above, the authors argue that the instrument reflects supply conditions in China rather than UK factors. Industry specialization is measured in 1989, before China's rise.
+
+-   **Exclusion restriction:** Imports from China to the United States affect the Leave Share only through the UK import shock. The authors argue that exports from China to the United States are plausibly orthogonal to any NUTS-3 region-specific factor in Great Britain.
+
+**(h) What are the general threats to this method?** The main threats are reverse causality through trade policy (Cov(ImportShock, $\varepsilon$) $\neq$ 0), an invalid instrument (Cov(Instrument, $\varepsilon$) $\neq$ 0) and post-treatment controls. We discuss them in detail in Section 4.
+
+# Main Results
+
+In this section, we present the main findings of the authors. The first is Figure 4, which shows the raw relationships, i.e. Equation (1) without controls and fixed effects. The right panel plots the Leave vote share of each NUTS-3 region against the import shock; the grey line shows a clear positive association between the strength of the import shock and support for Leave. The left panel plots the Leave vote share against the share of immigrants in the population. The solid grey line is the least-squares fit for all regions, while the dashed grey line excludes Greater London. With all regions, the relationship between immigration and the Leave vote is negative, but it disappears once London is excluded.
+
+```{r figure4, fig.width=9, fig.height=4.4, out.width="68%"}
+# ============================================================
+# Figure 4: Leave share vs. immigrant share (left) and import shock (right)
+# Left: x-axis cut at 37% as in the original (hides 10 London regions);
+# fitted lines use ALL regions and extend across the panel (as base-R abline)
+# ============================================================
+d$area <- factor(ifelse(d$nuts1f == "UKM", "Scotland",
+                 ifelse(d$nuts1f == "UKI", "London", "England & Wales (other)")),
+                 levels = c("Scotland", "London", "England & Wales (other)"))
+
+# Least-squares lines: all regions (solid), excluding London (dashed, left panel only)
+fit_all <- coef(lm(leave_share ~ immigrant_share, data = d))
+fit_noL <- coef(lm(leave_share ~ immigrant_share, data = subset(d, area != "London")))
+fit_shk <- coef(lm(leave_share ~ import_shock,    data = d))
+
+# Common look of both panels (as in the original: no grid, no legend)
+fig_style <- list(
+  scale_shape_manual(values = c(16, 16, 1)),                     # Scotland, London filled; rest hollow
+  scale_colour_manual(values = c("black", "grey65", "black")),   # Scotland black, London grey
+  scale_y_continuous(limits = c(20, 74), breaks = seq(20, 70, 10)),
+  theme_bw(base_size = 9),
+  theme(panel.grid = element_blank(), legend.position = "none",
+        plot.title = element_text(face = "bold", size = 8, hjust = 0.5)))
+
+# Left panel
+p_left <- ggplot(subset(d, immigrant_share <= 37), aes(immigrant_share, leave_share)) +
+  geom_point(aes(shape = area, colour = area), size = 1.5) +
+  geom_abline(intercept = fit_all[1], slope = fit_all[2], colour = "grey40", linewidth = 0.6) +
+  geom_abline(intercept = fit_noL[1], slope = fit_noL[2], colour = "grey40", linewidth = 0.6,
+              linetype = "dashed") +
+  scale_x_continuous(limits = c(0, 37), breaks = seq(0, 35, 5)) +
+  labs(title = "Non-UK born population and Leave vote share at the NUTS3 level",
+       x = "Non-UK born %", y = "Leave vote share") +
+  fig_style
+
+# Right panel
+p_right <- ggplot(d, aes(import_shock, leave_share)) +
+  geom_point(aes(shape = area, colour = area), size = 1.5) +
+  geom_abline(intercept = fit_shk[1], slope = fit_shk[2], colour = "grey40", linewidth = 0.6) +
+  scale_x_continuous(limits = c(0, 0.8), breaks = seq(0, 0.8, 0.2)) +
+  labs(title = "Import shock and Leave vote share at the NUTS3 level",
+       x = "Import shock", y = "Leave vote share") +
+  fig_style
+
+# Combine side by side, with overall title and notes
+p_left + p_right +
+  plot_annotation(
+    title   = "FIGURE 4. Import Shock, Immigration, and Leave Vote Share",
+    caption = paste0("Notes: Black dots are NUTS3 regions of Scotland, grey dots are the NUTS3 of London, ",
+                     "and the hollow dots are the remaining NUTS3\nof England and Wales. The grey solid lines ",
+                     "are least-squares fits on the whole sample, the dashed grey line is the least-squares fit\n",
+                     "excluding London. Replication: 10 London regions with a non-UK born share above 37% lie ",
+                     "outside the left panel, as in the original."),
+    theme = theme(plot.title   = element_text(face = "bold", size = 11),
+                  plot.caption = element_text(hjust = 0, size = 8)))
+```
+
+## Regional level
+
+Table 1 reports the baseline estimates of Equation (1) from Section 2 (Methodology), with the Leave share at the NUTS-3 level as the dependent variable. Columns 1–3 estimate a reduced specification with only the import shock and NUTS-1 fixed effects:
+
+$$\text{Leave Share}_i = \alpha_{j(i)} + \beta_1 \text{Import Shock}_i + \varepsilon_i$$
+Column 1 is an OLS regression with NUTS-1 (macro-region) fixed effects. Within the same macro-region, a region with a one-unit larger import shock has, on average, a 12.2 percentage points higher Leave share. Since the shock only ranges from 0.06 to 0.75, a one standard deviation increase is more realistic and easier to interpret: it corresponds to about 1.7 percentage points ($12.233 \times 0.141$). The effect is significant at the 5% level.
+
+Column 2 acts as a robustness check for column 1: the authors add NUTS-2 random intercepts instead of clustering the standard errors. The effect of the import shock stays almost the same (12.225), but is now significant at the 1% level, since the standard error is smaller. This relies on the assumption that the random intercepts are uncorrelated with the import shock.
+
+Column 3 reports IV estimates of the model in column 1, where Chinese imports to the UK are instrumented with Chinese imports to the US. The coefficient (12.965) is very close to the OLS estimate and significant at the 1% level. As shown in Section 2, the instrument is strong (F = 662.7), and according to the authors, the similarity of IV and OLS suggests no clear endogeneity bias. The effect is also economically relevant: comparing a region at the 10th percentile of the import shock (Cardiff and Vale of Glamorgan, 0.15) with one at the 90th percentile (Gwent Valleys, 0.51), both in Wales, the model predicts a difference of about 4.4 percentage points in the Leave share ($12.233 \times 0.36$). Their actual Leave shares differed by 16 percentage points.
+
+In columns 4–6, the authors add the two immigration variables, immigrant share and immigrant arrivals, while keeping the same three estimation methods. The effect of the import shock remains positive, statistically significant and stable in size. In column 4, the immigrant share is negatively and significantly related to support for Leave: a one standard deviation increase (11.2 percentage points) is associated with about 5.5 percentage points lower support ($-0.490 \times 11.2$). Immigrant arrivals, on the other hand, have no significant effect. This mirrors the raw relationship in Figure 4. Column 5 again adds NUTS-2 random intercepts: the import shock coefficient decreases slightly (11.073) but remains significant at the 1% level, the immigrant share stays significant and immigrant arrivals do not. Column 6 is the IV version of column 4 and the specification closest to a causal interpretation. The import shock coefficient is 12.299, and the immigration variables behave as in columns 4 and 5.
+
+```{r table1, results='asis'}
+apsr_table(
+  number   = 1, title = "Regional-level Results",
+  colheads = rbind(rep("Leave", 6), rep("Share", 6)),
+  cts      = list(ct_ols(m1, ~nuts2, G - 1), ct_lmer(m2), ct_iv(m3, ~nuts2),
+                  ct_ols(m4, ~nuts2, G - 1), ct_lmer(m5), ct_iv(m6, ~nuts2)),
+  vars     = c(import_shock = "Import Shock", immigrant_share = "Immigrant Share",
+               immigrant_arrivals = "Immigrant Arrivals"),
+  footer   = rbind(
+    c("NUTS-1 Fixed Effects", rep("Y", 6)),
+    c("NUTS-2 Random Intercepts", "N", "Y", "N", "N", "Y", "N"),
+    c("Observations", rep(nrow(d), 6)),
+    c("R-Squared", num(summary(m1)$r.squared, 2), "", num(summary(m3)$r.squared, 2),
+      num(summary(m4)$r.squared, 2), "", num(summary(m6)$r.squared, 2)),
+    c("Kleibergen-Paap F Statistic", "", "", num(kp_F(fs3, ~nuts2), 1), "", "", num(kp_F(fs6, ~nuts2), 1)),
+    c("Number of Groups", "", ngrps(m2)[["nuts2"]], "", "", ngrps(m5)[["nuts2"]], "")),
+  model    = c("Linear", "Hierarchical", "IV", "Linear", "Hierarchical", "IV"),
+  notes    = "Replication of Table 1 in Colantone and Stanig (2018). Standard errors clustered by NUTS-2 area in all columns except 2 and 5.",
+  size     = "\\footnotesize", width = 0.85)
+```
+
+## Individual level
+
+In a second step, the authors check whether the regional results also hold for individual voters. Using survey data from the British Election Study (Wave 8), they estimate Equation (2) from Section 2 (Methodology). As described there, this links each respondent's probability of supporting Leave to the import shock and the immigration variables of their NUTS-3 region, controlling for age, gender and education.
+
+Table 3 (in the Appendix) follows the same structure as Table 1, using the three estimators described in Section 2: a probit (column 1), a linear probability model with NUTS-3 random intercepts (column 2) and an IV probit (column 3). Columns 4–6 add the two immigration variables.
+
+The import shock has a positive and significant effect on the probability of supporting Leave in all six columns. As at the regional level, the IV probit (0.227) is very close to the probit (0.247), and the instrument is again strong (F statistic of 819.8). Since probit coefficients cannot be read as percentage points, the linear model in column 5 is more useful for the size of the effect: a coefficient of 0.085 means that moving from the weakest (0.06) to the strongest import shock (0.75) increases the probability of supporting Leave by about 6 percentage points. This is in line with the regional results, where the coefficient of 12 corresponds to 0.12 on a 0–1 scale.
+
+Additionally, unlike in the regional analysis, the immigrant share is no longer significant once individual characteristics are controlled for. These controls show the expected pattern: older, male and less educated respondents are more likely to support Leave. However, in further results (Table 4 in the paper), the authors show that the effect of the import shock does not differ much across groups: although support for Leave varies with age, gender and education, the import shock increases it across most of the population, with the exception of retirees. They interpret this as voters reacting to the economic situation of their region (sociotropic voting) rather than only to their own personal situation. Overall, the individual-level analysis confirms the regional findings and shows that they are not simply driven by the composition of the regional population.
+
+## Why our numbers differ
+
+Our replication reproduces all coefficients, standard errors and test statistics of Tables 1, 3 and 5 exactly. The only difference is the import shock coefficient in Table 3, column 2, which we estimate at 0.0845 instead of 0.084, a negligible rounding difference. 
+
+
+
+# Critical Evaluation
+
+
+## Threats to internal validity
+
+The causal interpretation of Equation (1) requires that the import shock, conditional on the immigration variables and NUTS-1 fixed effects, is uncorrelated with the error term. The authors mainly discuss reverse causality through trade policy. Industries in politically important regions could have been protected from Chinese competition. Because the shock is measured over 1990--2007 and tariffs are set by the EU, we agree that this is unlikely (p. 204). However we see the main threat more in how the shock itself is constructed. It combines each region's 1989 industry employment shares with national import growth, so it can be split into two parts (p. 204):
+$$\text{Import Shock}_i = \underbrace{\frac{L_{i,mfg}}{L_i}}_{\text{manufacturing share 1989}} \times \underbrace{\sum_k \frac{L_{ik}}{L_{i,mfg}}\,\frac{\Delta \text{IMP}_k}{L_k}}_{\text{industry mix}}$$
+The first part consists of how industrial a region was in 1989. This captures a long history of decline of manufacturing that started before China (closures of the 1970s and 80s, automation, a less educated workforce). We call this omitted variable $q_i$, the *manufacturing downfall*. Using the omitted variable bias formula from class,
+$$E(\hat\beta) = \beta + \gamma\,\hat\beta_{q\_on\_X},$$
+we expect $\gamma > 0$ (left-behind regions are more suspicious of the EU) and $\hat\beta_{q\_on\_X} > 0$ (by construction, since the manufacturing share enters the shock). The bias is therefore upward away from zero: the coefficient of about 12 overstates the effect of Chinese imports. 
+The authors acknowledge that part of the variation comes from the overall manufacturing share (p. 204), but they never control for it in any regression. The variable is not in the replication data either. The paper by Autor, Dorn and Hanson (2013), which this paper's design builds on, includes this initial manufacturing share for exactly this reason.
+
+**The IV does not solve this problem.** The IV estimator is only consistent if $\text{Cov}(z_i,\epsilon_i) = 0$. If $q_i$ is in the error term, then
+$$\text{plim}\,\hat\beta_{IV} = \beta + \frac{\text{Cov}(z_i,\epsilon_i)}{\text{Cov}(z_i,x_i)} = \beta + \gamma\,\frac{\hat\beta_{q\_on\_z}}{\hat\pi}.$$
+The instrument replaces UK with US import growth but it keeps the same 1989 UK employment shares. So it is correlated with $q_i$ for the same reason as the shock itself (the correlation between instrument and shock is 0.966). The US data removes UK-specific factors from import growth, but not from the employment shares. The authors’ conclusion that “IV close to OLS” implies no endogeneity bias (p. 210) is therefore not conclusive, as both estimates can be biased and still be similar when using this instrument.
+
+**Size of the bias.** Since $q_i$ is not in the data, we use variables from the replication data that are plausibly related to the manufacturing downfall as proxies (Table 6, Panel A).
+For each proxy, the bias $\hat\gamma\,\hat\beta_{q\_on\_X}$ equals the change in the import shock coefficient when the proxy is added. Wages, unemployment and home ownership all bias the estimate upward by 1 to 2.5 points each. Age is the exception: the most exposed regions (e.g. Leicester) are relatively young, while old coastal regions (e.g. Torbay) have a low shock and a high Leave share, so omitting age biases the estimate downward. The IV bias is almost identical to the OLS bias for every proxy (see Panel A), which supports our argument above.
+
+```{r table6, results='asis'} 
+# ============================================================ 
+# Omitted variable bias -- proxies for the manufacturing downfall
+# Specification of Table 1, column 4 (immigration controls, NUTS-1 FE)
+# OVB formula:  E(b_short) = b + gamma * b_{q on X}
+# IV  formula:  plim b_IV  = b + gamma * b_{q on z} / pi
+# ============================================================
+ctrl <- "immigrant_share + immigrant_arrivals + nuts1f"
+ovb_row <- function(q) {
+  dq    <- d[!is.na(d[[q]]), ]
+  gam   <- coef(lm(as.formula(paste("leave_share ~ import_shock +", q, "+", ctrl)), dq))[q]
+  d_x   <- coef(lm(as.formula(paste(q, "~ import_shock +", ctrl)), dq))["import_shock"]
+  d_z   <- coef(lm(as.formula(paste(q, "~ instrument_for_shock +", ctrl)), dq))["instrument_for_shock"]
+  pi_q  <- coef(lm(as.formula(paste("import_shock ~ instrument_for_shock +", ctrl)), dq))["instrument_for_shock"]
+  c(gamma = unname(gam), delta = unname(d_x), bias_ols = unname(gam * d_x),
+    bias_iv = unname(gam * d_z / pi_q))
+}
+proxies <- c(median_wage = "Median wage (2005)", unemployment = "Unemployment (2015)",
+             share_home_own = "Home ownership (2001)", share_council_rent = "Council housing (2001)",
+             share_above_60 = "Share above 60 (2001)")
+ovb_tab <- t(sapply(names(proxies), ovb_row))
+
+# Joint controls: baseline vs. all five proxies (same 166 regions), OLS and IV
+dj    <- d[!is.na(d$unemployment), ]
+Gj    <- length(unique(dj$nuts2))
+extra <- "+ share_above_60 + share_home_own + share_council_rent + unemployment + median_wage"
+fit_pair <- function(x) {
+  ols <- lm(as.formula(paste("leave_share ~ import_shock +", ctrl, x)), dj)
+  f_iv <- as.formula(paste("leave_share ~ import_shock +", ctrl, x, "|",
+                           "instrument_for_shock +", ctrl, x))
+  iv  <- ivreg(f_iv, data = dj)
+  rbind(ct_ols(ols, ~nuts2, Gj - 1)["import_shock", ], ct_iv(iv, ~nuts2)["import_shock", ])
+}
+jt <- rbind(fit_pair(""), fit_pair(extra))   # rows: OLS base, IV base, OLS joint, IV joint
+
+# LaTeX table in the same framed style as Tables 1 and 3
+cell <- function(r) paste0(num(jt[r, 1], 2), star(jt[r, 3]), " [", num(jt[r, 2], 2), "]")
+out <- c("\\begin{table}[!htb]", "\\centering", "\\fbox{\\begin{minipage}{0.85\\linewidth}",
+         "\\sffamily\\scriptsize", "\\renewcommand{\\arraystretch}{0.88}", "\\vspace{3pt}",
+         "{\\normalsize\\textbf{TABLE 6.\\quad Omitted Variable Bias: Proxies for the Manufacturing Downfall}}\\par\\vspace{2pt}",
+         "\\setlength{\\tabcolsep}{2pt}",
+         "\\begin{tabular*}{\\linewidth}{@{}l@{\\extracolsep{\\fill}}cccc@{}}", "\\toprule[0.4pt]",
+         "\\multicolumn{5}{@{}l}{\\textit{Panel A: one omitted variable $q$ at a time}} \\\\",
+         "$q$ & $\\hat\\gamma$ & $\\hat\\beta_{q\\_on\\_X}$ & Bias OLS & Bias IV \\\\", "\\midrule[0.4pt]")
+for (q in names(proxies))
+  out <- c(out, paste(proxies[[q]], "&", paste(num(ovb_tab[q, ], 2), collapse = " & "), "\\\\"))
+out <- c(out, "\\midrule[0.4pt]",
+         "\\multicolumn{5}{@{}l}{\\textit{Panel B: coefficient on Import Shock, all five proxies together}} \\\\",
+         " & \\multicolumn{2}{c}{Without proxies} & \\multicolumn{2}{c}{With all five} \\\\",
+         paste("OLS & \\multicolumn{2}{c}{", cell(1), "} & \\multicolumn{2}{c}{", cell(3), "} \\\\"),
+         paste("IV  & \\multicolumn{2}{c}{", cell(2), "} & \\multicolumn{2}{c}{", cell(4), "} \\\\"),
+         "\\midrule[0.4pt]", "\\end{tabular*}", "\\vspace{4pt}",
+         paste0("{\\scriptsize Specification of Table 1, column 4 (immigration controls, NUTS-1 fixed effects). ",
+                "Panel A: $\\hat\\gamma$ from adding $q$ to the regression, $\\hat\\beta_{q\\_on\\_X}$ from regressing $q$ on the import shock and controls; ",
+                "Bias OLS $=\\hat\\gamma\\hat\\beta_{q\\_on\\_X}$ equals the change in the import shock coefficient when $q$ is added. ",
+                "Bias IV $=\\hat\\gamma\\hat\\beta_{q\\_on\\_z}/\\hat\\pi$. Panel B: ", nrow(dj),
+                " regions (unemployment missing for one); standard errors clustered by NUTS-2 in brackets. ",
+                "$^{***}$p $<$ 0.01, $^{**}$p $<$ 0.05, $^{*}$p $<$ 0.1}"),
+         "\\vspace{2pt}", "\\end{minipage}}", "\\end{table}")
+cat(out, sep = "\n")
+```
+The authors only add controls one group at a time (see Table 2 of the paper and Tables A3--A5 of its Online Appendix). When we include all five proxies at the same time (Panel B), the coefficient halves from 12.3 to 6.1 and is no longer significant (p = 0.13). The authors argue that many controls cause collinearity, but this does not seem to be the case here. The variance inflation factor (Lecture Topic 1c, p. 39) of the import shock only rises from 1.34 to 1.55 and its standard error is unchanged (3.90 vs. 3.96). Therefore significance is not lost because it becomes less precise but because the estimate falls. A fair point is that wages and unemployment are post-treatment and therefore may absorb part of the effect itself. So the true effect plausibly lies between roughly 6 and 12.
+
+The classical measurement error in the shock is less of a concern. It would bias OLS toward zero, and the ratio of OLS to IV in Table 1 ($12.23/12.97 \approx 0.94$) suggests this attenuation is small.
+
+## Overall assessment
+
+The paper convincingly shows a robust positive association between Chinese import exposure and the Leave vote that does not depend on London, Scotland (Online Appendix, Table A6) or the estimation method. However its causal claim relies on the exogeneity of 1989 industry shares, which neither the controls nor the instrument address. Our results suggest that the coefficient of 12 is best read as an upper bound. The direction of the effect is reasonable, but the evidence for a clearly different effect from zero is weaker than the paper presents.
+
+
+# Extension and Robustness Check
+
+The authors include NUTS-1 fixed effects to control for broad political and economic differences across macroregions (pp. 208-209; Figure 5, Appendix). However, NUTS-1 regions are large, and unobserved NUTS-2 characteristics may influence Leave voting and be correlated with import exposure. We therefore test whether replacing NUTS-1 with NUTS-2 fixed effects changes the estimated import-shock coefficient.
+
+To illustrate the potential omitted-variable bias, suppose the true model includes an unobserved characteristic at the NUTS-2 level:
+
+$$\begin{aligned}
+\text{True model:} \quad & y_i = \alpha_{j(i)} + \beta x_i + \gamma z_{g(i)} + u_i, \\
+\text{Estimated model:} \quad & y_i = \alpha_{j(i)} + \beta x_i + \varepsilon_i, \\
+\text{Omitted variable bias:} \quad & \text{Bias}(\hat\beta \mid X, Z) = \gamma \, \frac{\text{Cov}(\tilde x, \tilde z)}{\text{Var}(\tilde x)}.
+\end{aligned}$$
+
+Here, i denotes the NUTS-3 region, j(i) its NUTS-1 region, and g(i) its NUTS-2 region. The tilde denotes deviations from NUTS-1 means. If pre-existing local economic conditions increase Leave support and are positively correlated with import exposure, the omitted-variable bias would be positive. Other combinations are also possible.
+
+We also test whether the standard errors depend on the level of clustering. The authors cluster at NUTS-2, allowing nearby NUTS-3 regions to share unobserved shocks. But voters across different NUTS-2 regions may respond to the same macroregional economic developments and media coverage. We therefore also cluster at NUTS-1 to allow for broader error correlation.
+
+Table 7 presents the results. Replacing NUTS-1 with NUTS-2 fixed effects increases adjusted R-squared from 0.543 to 0.706, while the import-shock coefficient changes by only 0.45% (from 12.233 to 12.288). Changing the clustering level does not affect the point estimates. The coefficient stays positive and similar in size throughout, though significance falls to 10% in column (3) and is 5% in column (4). With only 11 NUTS-1 clusters, these p-values warrant caution. Overall, the positive association is robust to both geographical checks.
+
+```{r table7, results='asis'}
+# ============================================================
+# Table 7 (extension): alternative geographical specifications
+# (1) NUTS-1 FE, cluster NUTS-2 (= Table 1, col. 1)   (2) NUTS-1 FE, cluster NUTS-1
+# (3) NUTS-2 FE, cluster NUTS-2                       (4) NUTS-2 FE, cluster NUTS-1
+# Cluster-robust SEs (CR1), t-tests with G-1 degrees of freedom
+# ============================================================
+d$nuts2f <- factor(d$nuts2)
+m7_n1 <- lm(leave_share ~ import_shock + nuts1f, data = d)
+m7_n2 <- lm(leave_share ~ import_shock + nuts2f, data = d)
+G1 <- length(unique(d$nuts1)); G2 <- length(unique(d$nuts2))
+ct7 <- list(ct_ols(m7_n1, ~nuts2, G2 - 1), ct_ols(m7_n1, ~nuts1, G1 - 1),
+            ct_ols(m7_n2, ~nuts2, G2 - 1), ct_ols(m7_n2, ~nuts1, G1 - 1))
+mods7 <- list(m7_n1, m7_n1, m7_n2, m7_n2)
+apsr_table(
+  number   = 7, title = "Robustness to Alternative Geographical Specifications",
+  colheads = rbind(rep("Leave", 4), rep("Share", 4)),
+  cts      = ct7,
+  vars     = c(import_shock = "Import Shock"),
+  footer   = rbind(
+    c("p-value", sapply(ct7, function(ct) num(ct["import_shock", 3], 3))),
+    c("NUTS-1 Fixed Effects", "Y", "Y", "N", "N"),
+    c("NUTS-2 Fixed Effects", "N", "N", "Y", "Y"),
+    c("Clustering", "NUTS-2", "NUTS-1", "NUTS-2", "NUTS-1"),
+    c("Number of Clusters", G2, G1, G2, G1),
+    c("Observations", sapply(mods7, nobs)),
+    c("R-Squared", sapply(mods7, function(m) num(summary(m)$r.squared, 3))),
+    c("Adjusted R-Squared", sapply(mods7, function(m) num(summary(m)$adj.r.squared, 3)))),
+  model    = rep("Linear", 4),
+  notes    = "Column 1 replicates Table 1, column 1, in Colantone and Stanig (2018). Cluster-robust standard errors in brackets.",
+  size     = "\\footnotesize", width = 0.8)
+```
+
+## Individual-level geographical robustness
+
+To see whether our regional findings also hold for individual voters, we repeat the checks from Table 7 using the survey-weighted probit model of Table 3, column 4. Broad NUTS-1 fixed effects may miss local differences between NUTS-2 regions, while economic news and attitudes could also be shared across NUTS-2 regions within the same macroregion. We therefore vary fixed effects and clustering separately, keeping the sample and controls unchanged.
+
+The import-shock coefficient stays positive and fairly similar across all four models (0.246 to 0.274). Adding NUTS-2 fixed effects does not explain away the association; if anything, the coefficient increases. Its standard error also grows, so significance weakens from 5% to 10%. Changing the clustering level leaves the estimated effect unchanged. Overall, the main finding is robust in direction and size, although not in 5% statistical significance. Results with only 11 NUTS-1 clusters warrant caution.
+
+```{r table8, results='asis'}
+# ============================================================
+# Table 8 (extension): individual-level robustness to alternative geographical specifications
+# Survey-weighted probit with the controls of Table 3, column 4
+# (1) NUTS-1 FE, cluster NUTS-2   (2) NUTS-1 FE, cluster NUTS-1
+# (3) NUTS-2 FE, cluster NUTS-2   (4) NUTS-2 FE, cluster NUTS-1
+# Cluster-robust SEs (G/(G-1) correction), t-tests with G-1 degrees of freedom
+# ============================================================
+w8r <- as.data.frame(read_dta("Replication_DB_Individual_Wave8.dta"))
+need8 <- c("leave", "import_shock", "immigrant_share", "immigrant_arrivals", "age", "gender",
+           "education", "nuts1code", "nuts2", "wt_full_W8")
+w8r <- w8r[complete.cases(w8r[, need8]) & w8r$wt_full_W8 > 0, ]
+w8r$nuts1f <- factor(w8r$nuts1code); w8r$nuts2f <- factor(w8r$nuts2); w8r$edf <- factor(w8r$education)
+base8 <- "leave ~ import_shock + immigrant_share + immigrant_arrivals + age + gender + edf +"
+m8_n1 <- glm(as.formula(paste(base8, "nuts1f")), family = quasibinomial(link = "probit"),
+             data = w8r, weights = wt_full_W8)
+m8_n2 <- glm(as.formula(paste(base8, "nuts2f")), family = quasibinomial(link = "probit"),
+             data = w8r, weights = wt_full_W8)
+ct_pr <- function(m, cl) {
+  G <- length(unique(w8r[[all.vars(cl)]]))
+  coeftest(m, vcov = vcovCL(m, cluster = cl, type = "HC0", cadjust = TRUE), df = G - 1)[, c(1, 2, 4)]
+}
+ct8 <- list(ct_pr(m8_n1, ~nuts2), ct_pr(m8_n1, ~nuts1code), ct_pr(m8_n2, ~nuts2), ct_pr(m8_n2, ~nuts1code))
+G1i <- length(unique(w8r$nuts1code)); G2i <- length(unique(w8r$nuts2))
+apsr_table(
+  number   = 8, title = "Individual-Level Robustness to Alternative Geographical Specifications",
+  colheads = rbind(rep("Leave", 4), rep("Probit", 4)),
+  cts      = ct8,
+  vars     = c(import_shock = "Import Shock"),
+  footer   = rbind(
+    c("p-value", sapply(ct8, function(ct) num(ct["import_shock", 3], 3))),
+    c("NUTS-1 Fixed Effects", "Y", "Y", "N", "N"),
+    c("NUTS-2 Fixed Effects", "N", "N", "Y", "Y"),
+    c("Clustering", "NUTS-2", "NUTS-1", "NUTS-2", "NUTS-1"),
+    c("Number of Clusters", G2i, G1i, G2i, G1i),
+    c("Observations", rep(format(nrow(w8r), big.mark = ","), 4)),
+    c("Survey Weights", rep("Y", 4))),
+  model    = rep("Probit", 4),
+  notes    = "Same full-control individual specification as Table 3, column 4, in Colantone and Stanig (2018); only fixed effects and clustering differ. Survey-weighted probit; cluster-robust SE in brackets; two-sided t(G-1) p-values.",
+  size     = "\\footnotesize", width = 0.92)
+```
+
+Overall, our regional and individual-level robustness checks support the authors' main finding. The import shock remains positively associated with support for Leave, even when using more detailed fixed effects and different clustering levels. This supports the authors' geographical specification, although the statistical significance is somewhat sensitive to it.
+
+One limitation is that our tests mainly account for geographical differences, rather than the underlying economic conditions. We could improve the model by including additional regional variables such as GDP per capita, manufacturing employment (see Section 4), unemployment and wages, instead of relying mainly on immigration measures. Ideally, these should be measured before the import shock to avoid controlling for its effects.
+
+A stronger empirical strategy would use panel data on regional economic conditions and attitudes towards the EU before and after China's trade expansion. A difference-in-differences approach could then compare changes in more and less exposed regions, provided their trends were comparable before the shock. This would require historical regional economic data and repeated surveys of political attitudes. A simpler improvement within the current design would be to control for each region's 1989 manufacturing share, as Autor, Dorn and Hanson (2013) do, so that the estimate only relies on differences in industry mix rather than in overall industrialisation (see Section 4).
+
+\FloatBarrier
+
+# Conclusion
+
+We replicate the main regional and individual-level results of Colantone and Stanig (2018) exactly. The positive association between Chinese import exposure and support for Leave is robust. It does not depend on London, Scotland or the estimation method, and our extension shows it also survives NUTS-2 fixed effects and clustering at the NUTS-1 level.
+
+The authors' IV approach is a reasonable choice. Instrumenting UK imports with Chinese imports to the United States removes UK-specific factors from import growth, such as trade-policy protection of industries in politically important regions. The instrument is also strong (F = 662.7).
+
+However, as discussed in Section 4, the instrument keeps the same 1989 UK employment shares. It therefore does not address the long-run manufacturing downfall that these shares also capture, and our finer fixed effects do not remove it either. When we control for proxies of this decline, the coefficient falls from about 12 to 6 and loses significance. We therefore read the estimate of 12 as an upper bound: the direction of the effect is plausible, but its size and statistical significance are less certain than the paper suggests.
+
+
+# References
+
+Colantone, I., and Stanig, P. (2018). Global Competition and Brexit. *American Political Science Review*, 112(2), 201--218.
+
+\newpage
+\appendix
+
+# Appendix 
+
+## Individual-level results (Table 3)
+
+```{r table3, results='asis'}
+ind_vars <- c(import_shock = "Import Shock", immigrant_share = "Immigrant Share",
+              immigrant_arrivals = "Immigrant Arrivals", age = "Age", gender = "Gender",
+              edf1 = "ED1", edf2 = "ED2", edf3 = "ED3", edf4 = "ED4", edf5 = "ED5")
+n_ind <- format(nrow(w), big.mark = ",")
+apsr_table(
+  number   = 3, title = "Individual-Level Results",
+  colheads = rbind(rep("Leave", 6)),
+  cts      = list(ct_ml(t3_1, ~nuts3), ct3_2, ct3_3, ct_ml(t3_4, ~nuts3), ct3_5, ct3_6),
+  vars     = ind_vars,
+  footer   = rbind(
+    c("NUTS-1 Fixed Effects", rep("Y", 6)),
+    c("NUTS-3 Random Intercepts", "N", "Y", "N", "N", "Y", "N"),
+    c("Observations", rep(n_ind, 6)),
+    c("Kleibergen-Paap F Statistic", "", "", num(kp_F(fs3_ind, ~nuts3), 1), "", "",
+      num(kp_F(fs6_ind, ~nuts3), 1)),
+    c("Number of Groups", "", ngrps(t3_2)[["nuts3"]], "", "", ngrps(t3_5)[["nuts3"]], "")),
+  model    = c("Probit", "Linear Hierarchical", "IV Probit", "Probit", "Linear Hierarchical", "IV Probit"),
+  notes    = "Replication of Table 3 in Colantone and Stanig (2018). Standard errors clustered by NUTS-3 area in all columns except 2 and 5.",
+  size     = "\\footnotesize")
+```
+
+\FloatBarrier
+\newpage
+
+## Additional replicated results: attitudes towards immigration (Table 5)
+
+```{r table5, results='asis'}
+apsr_table(
+  number   = 5, title = "Determinants of Attitudes Towards Immigration",
+  colheads = rbind(c("Immig Econ", "Immig Cultural", "Immig Change", "Immig Policy")),
+  cts      = lapply(t5, ct_lmer),
+  vars     = ind_vars,
+  footer   = rbind(
+    c("NUTS-1 Fixed Effects", rep("Y", 4)),
+    c("NUTS-3 Random Intercepts", rep("Y", 4)),
+    c("Observations", sapply(t5, function(m) format(nobs(m), big.mark = ","))),
+    c("Number of Groups", sapply(t5, function(m) ngrps(m)[["nuts3"]]))),
+  model    = rep("Hierarchical", 4),
+  notes    = "Replication of Table 5 in Colantone and Stanig (2018). Standard errors in brackets.",
+  size     = "\\footnotesize")
+```
+
+
+\FloatBarrier
+\newpage
+
+## Leave vote share and NUTS boundaries (Figure 5)
+
+<!-- Figure 5: map produced in Python (geopandas, Eurostat GISCO NUTS 2013 boundaries);
+     included as an image file that must lie in the same folder as this .Rmd -->
+\begin{figure}[H]
+\centering
+{\sffamily\normalsize\textbf{FIGURE 5.\quad Leave Vote Share and NUTS-1 and NUTS-2 Boundaries}}\par\vspace{6pt}
+\includegraphics[width=0.6\linewidth]{figure5_map.png}
+\end{figure}
+
+\FloatBarrier
+\newpage
+
+## R code
+
+```{r ref.label=knitr::all_labels(), echo=TRUE, eval=FALSE}
+```
