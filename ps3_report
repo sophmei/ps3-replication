@@ -5,7 +5,10 @@ author: |
   | Gabriel Prautsch (20709010)
   | Hugo Miguel Espositos Ferraez (21714753)
   | Sophie Kosima Meierhofer (22617344)
-date: "30-11-2026"
+date: |
+  | 30-11-2026
+  |
+  | Code: <https://github.com/sophmei/ps3-replication>
 classoption: titlepage
 geometry: margin=2.2cm
 output:
